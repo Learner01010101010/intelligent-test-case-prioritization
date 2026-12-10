@@ -14,6 +14,7 @@ from app.engine.trends import (
     TestTrendResult,
     TrendLabel,
     analyze_test_trend,
+    ensure_utc_datetime,
 )
 
 CRITICALITY_SCORE_MAP: dict[str, float] = {
@@ -162,7 +163,11 @@ def score_test_case(
     constants: ScoringConstants = CONSTANTS,
 ) -> ScoredTestCase:
     """Evaluate a test case across 6 normalized factors to produce a 0-100 priority score."""
-    newest_first = sorted(data.executions, key=lambda obs: obs.executed_at, reverse=True)
+    newest_first = sorted(
+        data.executions,
+        key=lambda obs: ensure_utc_datetime(obs.executed_at),
+        reverse=True,
+    )
     decisive_newest_first = [
         obs for obs in newest_first if obs.status in DECISIVE_STATUSES
     ]

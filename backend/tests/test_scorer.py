@@ -162,3 +162,29 @@ def test_monotonic_response_to_recency_and_component_hops() -> None:
         "cart (propagated, d=1)",
         "checkout-ui (propagated, d=2)",
     ]
+
+
+def test_scorer_handles_mixed_naive_and_aware_execution_timestamps() -> None:
+    plus_2 = timezone(timedelta(hours=2))
+    # Unordered mix of naive, UTC-aware, and +02:00 offset timestamps; newest run is FAIL.
+    executions = [
+        ExecutionObservation("PASS", 10.0, "b1", datetime(2026, 11, 10, 12, 0)),
+        ExecutionObservation("FAIL", 10.0, "b3", datetime(2026, 11, 12, 14, 0, tzinfo=plus_2)),
+        ExecutionObservation("PASS", 10.0, "b2", datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)),
+    ]
+    result = score_test_case(
+        TestScoringInput(
+            test_id=99,
+            code="TC-TZ",
+            title="Mixed timezone ordering",
+            component_id=1,
+            component_name="auth-service",
+            business_criticality=BusinessCriticality.MEDIUM.value,
+            estimated_duration_sec=10.0,
+            executions=executions,
+            max_suite_duration_sec=60.0,
+        )
+    )
+    assert result.consecutive_failures == 1
+    assert result.recent_failure_count == 1
+    assert 0.0 <= result.priority_score <= 100.0

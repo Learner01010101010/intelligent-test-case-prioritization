@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -60,6 +61,27 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class UTCDateTime(TypeDecorator[datetime]):
+    """Store and return timezone-aware UTC datetimes even on SQLite."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, _dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    def process_result_value(self, value: datetime | None, _dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+
 class Component(Base):
     """Software module or service owned by a team and targeted by test cases."""
 
@@ -80,7 +102,7 @@ class Component(Base):
     change_severity: Mapped[str] = mapped_column(
         String(16), nullable=False, default=ChangeSeverity.NONE.value
     )
-    last_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     test_cases: Mapped[list["TestCase"]] = relationship(
         "TestCase", back_populates="component", cascade="all, delete-orphan"
@@ -157,7 +179,7 @@ class TestCase(Base):
     estimated_duration_sec: Mapped[float] = mapped_column(Float, nullable=False, default=30.0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=_utc_now
+        UTCDateTime(), nullable=False, default=_utc_now
     )
 
     component: Mapped["Component"] = relationship("Component", back_populates="test_cases")
@@ -244,7 +266,7 @@ class TestExecution(Base):
     commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     executed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=_utc_now, index=True
+        UTCDateTime(), nullable=False, default=_utc_now, index=True
     )
 
     test_case: Mapped["TestCase"] = relationship("TestCase", back_populates="executions")
@@ -279,7 +301,7 @@ class PrioritySnapshot(Base):
     previous_rank_position: Mapped[int | None] = mapped_column(Integer, nullable=True)
     breakdown_json: Mapped[str] = mapped_column(Text, nullable=False)
     calculated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=_utc_now, index=True
+        UTCDateTime(), nullable=False, default=_utc_now, index=True
     )
 
     test_case: Mapped["TestCase"] = relationship("TestCase", back_populates="snapshots")
