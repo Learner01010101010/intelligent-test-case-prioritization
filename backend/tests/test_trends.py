@@ -90,3 +90,39 @@ def test_aggregate_suite_trends_by_build_and_date() -> None:
 
     with pytest.raises(ValueError, match="Unsupported group_by"):
         aggregate_suite_trends(obs, group_by="week")
+
+
+def test_mixed_naive_utc_and_offset_datetimes_sort_and_aggregate() -> None:
+    plus_530 = timezone(timedelta(hours=5, minutes=30))
+    # Chronological order in UTC:
+    # 1..5 PASS (2026-11-20..24 naive), 6 FAIL (2026-11-25 00:30+05:30 -> 2026-11-24 19:00 UTC),
+    # 7 FAIL (2026-11-26 naive), 8 ERROR (2026-11-27 aware UTC)
+    mixed = [
+        ExecutionObservation("ERROR", 12.0, "b8", datetime(2026, 11, 27, 10, 0, tzinfo=timezone.utc)),
+        ExecutionObservation("PASS", 10.0, "b1", datetime(2026, 11, 20, 10, 0)),
+        ExecutionObservation("FAIL", 11.0, "b6", datetime(2026, 11, 25, 0, 30, tzinfo=plus_530)),
+        ExecutionObservation("PASS", 10.0, "b3", datetime(2026, 11, 22, 10, 0, tzinfo=timezone.utc)),
+        ExecutionObservation("PASS", 10.0, "b2", datetime(2026, 11, 21, 10, 0)),
+        ExecutionObservation("FAIL", 11.0, "b7", datetime(2026, 11, 26, 10, 0)),
+        ExecutionObservation("PASS", 10.0, "b5", datetime(2026, 11, 24, 10, 0)),
+        ExecutionObservation("PASS", 10.0, "b4", datetime(2026, 11, 23, 10, 0)),
+    ]
+
+    assert all(item.executed_at.tzinfo == timezone.utc for item in mixed)
+    trend = analyze_test_trend(mixed)
+    assert trend.label == TrendLabel.DEGRADING
+    assert trend.recent_failure_rate == pytest.approx(0.6)
+
+    by_date = aggregate_suite_trends(mixed, group_by="date")
+    # b6 (2026-11-25 00:30+05:30) converts to 2026-11-24 UTC, sharing date with b5
+    assert [pt.bucket for pt in by_date] == [
+        "2026-11-20",
+        "2026-11-21",
+        "2026-11-22",
+        "2026-11-23",
+        "2026-11-24",
+        "2026-11-26",
+        "2026-11-27",
+    ]
+    nov_24 = next(pt for pt in by_date if pt.bucket == "2026-11-24")
+    assert nov_24.passed == 1 and nov_24.failed == 1

@@ -55,12 +55,12 @@ The codebase delivers a working, architecture-faithful MVP with genuine, from-sc
 
 ### High Priority Issues
 
-#### H1. Naive vs. Aware `datetime` Comparison Crash Risk Across SQLite & Engine
-- **File & Location:** `backend/app/db/models.py` (lines 59–60, 246–248, 281–283), `backend/app/engine/trends.py` (lines 82, 180), `backend/app/engine/scorer.py` (line 165).
-- **Problem Identified:** `models.py` stores `DateTime(timezone=True)` using `_utc_now()` (timezone-aware UTC), while SQLite's DBAPI returns **naive** `datetime` objects when reading rows back. If a session combines freshly instantiated aware objects (or tests pass mixed naive/aware `ExecutionObservation`s) with SQLite-loaded rows, `sorted(..., key=lambda obs: obs.executed_at)` raises `TypeError: can't compare offset-naive and offset-aware datetimes`.
-- **Why It Matters:** A runtime `TypeError` during execution recording or trend aggregation would break scoring and dashboard rendering whenever aware and naive timestamps co-exist in memory.
-- **Recommended Solution:** Normalize timestamps at the boundary (either via a SQLAlchemy `TypeDecorator` enforcing UTC-aware `datetime` on SQLite read/write, or normalizing `executed_at` to UTC-aware inside `ExecutionObservation.__post_init__` / sorting key helpers).
-- **Priority:** High
+#### H1. Naive vs. Aware `datetime` Comparison Crash Risk Across SQLite & Engine *(Resolved — 2026-12-10)*
+- **Status:** **Resolved & Verified** (32 backend unit tests + 6 API integration tests passing).
+- **File & Location:** `backend/app/db/models.py` (`UTCDateTime` `TypeDecorator` on `last_changed_at`, `created_at`, `executed_at`, `calculated_at`), `backend/app/engine/trends.py` (`ensure_utc_datetime`, `ExecutionObservation.__post_init__`, `analyze_test_trend`, `aggregate_suite_trends`), `backend/app/engine/scorer.py` (`score_test_case`).
+- **Problem Identified:** `models.py` stored `DateTime(timezone=True)` using `_utc_now()` (timezone-aware UTC), while SQLite's DBAPI returned **naive** `datetime` objects when reading rows back. Mixing SQLite-loaded naive timestamps with timezone-aware timestamps in `ExecutionObservation`, `analyze_test_trend`, `aggregate_suite_trends`, or `score_test_case` risked `TypeError: can't compare offset-naive and offset-aware datetimes`.
+- **Fix Implemented:** Added `UTCDateTime(TypeDecorator)` in `backend/app/db/models.py` to normalize all persisted and SQLite-loaded timestamps to UTC-aware `datetime`s, added `ensure_utc_datetime` + `ExecutionObservation.__post_init__` normalization in `backend/app/engine/trends.py`, normalized `executed_at` keys in `score_test_case` (`backend/app/engine/scorer.py`), and added regression tests in `test_database_schema.py`, `test_trends.py`, and `test_scorer.py`.
+- **Priority:** High (Resolved)
 
 #### H2. Stale `rank_delta` Persistence Between Incremental Updates and Full Recalculation
 - **File & Location:** `backend/app/services/prioritization_service.py` (lines 275–312 vs. lines 402–435).

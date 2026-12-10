@@ -3,7 +3,7 @@
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import StrEnum
 
 
@@ -20,6 +20,13 @@ FAILURE_STATUSES = frozenset({"FAIL", "ERROR"})
 DECISIVE_STATUSES = frozenset({"PASS", "FAIL", "ERROR"})
 
 
+def ensure_utc_datetime(dt: datetime) -> datetime:
+    """Normalize a naive or offset-aware datetime to timezone-aware UTC."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 @dataclass(frozen=True)
 class ExecutionObservation:
     """Lightweight immutable view of a test execution record."""
@@ -28,6 +35,9 @@ class ExecutionObservation:
     duration_sec: float
     build_version: str
     executed_at: datetime
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "executed_at", ensure_utc_datetime(self.executed_at))
 
 
 @dataclass(frozen=True)
@@ -79,7 +89,7 @@ def analyze_test_trend(
         recent_window: Number of most recent decisive runs in the active window.
         baseline_window: Number of preceding decisive runs in the baseline window.
     """
-    ordered = sorted(executions, key=lambda obs: obs.executed_at)
+    ordered = sorted(executions, key=lambda obs: ensure_utc_datetime(obs.executed_at))
     decisive = [obs.status in FAILURE_STATUSES for obs in ordered if obs.status in DECISIVE_STATUSES]
 
     if not decisive:
@@ -171,14 +181,15 @@ def aggregate_suite_trends(
     earliest_seen: dict[str, datetime] = {}
 
     for obs in executions:
+        executed_utc = ensure_utc_datetime(obs.executed_at)
         key = (
             obs.build_version
             if group_by == "build"
-            else obs.executed_at.date().isoformat()
+            else executed_utc.date().isoformat()
         )
         buckets[key].append(obs)
-        if key not in earliest_seen or obs.executed_at < earliest_seen[key]:
-            earliest_seen[key] = obs.executed_at
+        if key not in earliest_seen or executed_utc < earliest_seen[key]:
+            earliest_seen[key] = executed_utc
 
     ordered_keys = sorted(buckets.keys(), key=lambda k: (earliest_seen[k], k))
     points: list[SuiteTrendPoint] = []

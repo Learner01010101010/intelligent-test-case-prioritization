@@ -161,3 +161,64 @@ def test_fastapi_health_and_file_db_init(tmp_path) -> None:
     route_paths = {getattr(route, "path", None) for route in app.routes}
     assert "/health" in route_paths
     assert health_check() == {"status": "ok"}
+
+
+def test_sqlite_loaded_datetimes_are_utc_aware(db_session: Session) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    naive_dt = datetime(2026, 12, 1, 8, 0, 0)
+    ist_dt = datetime(2026, 12, 1, 14, 0, 0, tzinfo=ist_tz)  # 08:30 UTC
+    utc_dt = datetime(2026, 12, 1, 9, 0, 0, tzinfo=timezone.utc)
+
+    comp = Component(name="utc-comp", has_recent_change=True, last_changed_at=naive_dt)
+    db_session.add(comp)
+    db_session.flush()
+
+    tc = TestCase(code="TC-UTC", title="UTC check", component_id=comp.id, created_at=ist_dt)
+    db_session.add(tc)
+    db_session.flush()
+
+    ex_naive = TestExecution(
+        test_case_id=tc.id, status=ExecutionStatus.PASS.value, executed_at=naive_dt
+    )
+    ex_ist = TestExecution(
+        test_case_id=tc.id, status=ExecutionStatus.FAIL.value, executed_at=ist_dt
+    )
+    snap = PrioritySnapshot(
+        test_case_id=tc.id,
+        priority_score=55.0,
+        risk_level=RiskLevel.HIGH.value,
+        rank_position=1,
+        schedule_position=1,
+        breakdown_json="{}",
+        calculated_at=naive_dt,
+    )
+    db_session.add_all([ex_naive, ex_ist, snap])
+    db_session.commit()
+    db_session.expire_all()
+
+    loaded_comp = db_session.get(Component, comp.id)
+    loaded_tc = db_session.get(TestCase, tc.id)
+    loaded_execs = (
+        db_session.query(TestExecution)
+        .filter(TestExecution.test_case_id == tc.id)
+        .order_by(TestExecution.executed_at.asc())
+        .all()
+    )
+    loaded_snap = db_session.get(PrioritySnapshot, snap.id)
+
+    assert loaded_comp is not None and loaded_comp.last_changed_at is not None
+    assert loaded_comp.last_changed_at.tzinfo == timezone.utc
+    assert loaded_comp.last_changed_at == datetime(2026, 12, 1, 8, 0, 0, tzinfo=timezone.utc)
+
+    assert loaded_tc is not None
+    assert loaded_tc.created_at.tzinfo == timezone.utc
+    assert loaded_tc.created_at == datetime(2026, 12, 1, 8, 30, 0, tzinfo=timezone.utc)
+
+    assert [ex.status for ex in loaded_execs] == ["PASS", "FAIL"]
+    assert all(ex.executed_at.tzinfo == timezone.utc for ex in loaded_execs)
+    assert loaded_execs[1].executed_at < utc_dt
+
+    assert loaded_snap is not None
+    assert loaded_snap.calculated_at.tzinfo == timezone.utc
